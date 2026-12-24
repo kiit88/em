@@ -65,7 +65,7 @@ list_nodes() {
     n=$((n+1))
     echo "$n. $(basename "$f" .caddy) -> $(awk '$1=="reverse_proxy"{print $2}' "$f")"
   done
-  [ "$n" -gt 0 ] || echo "暂无节点"
+  [ "$n" -gt 0 ] || echo "暂无反代"
 }
 
 ask_domain() {
@@ -108,10 +108,10 @@ while true; do
  2. 更新 Caddy 核心
  3. 彻底卸载面板及服务
 -----------------------------------
- 4. 新建节点
- 5. 查看节点
- 6. 修改节点
- 7. 删除节点
+ 4. 新建反代
+ 5. 查看反代
+ 6. 修改反代
+ 7. 删除反代
 -----------------------------------
  0. 退出
 EOF
@@ -119,15 +119,15 @@ EOF
   case "$c" in
     1) install ;;
     2) ready && docker compose pull && docker compose up -d && echo "更新完成" ;;
-    3) read -rp "将删除所有节点和证书，输入 yes 确认: " y
+    3) read -rp "将删除所有反代和证书，输入 yes 确认: " y
        if [ "$y" = yes ] && ready; then
          docker compose down -v && cd /root && rm -rf "$DIR" && echo "已卸载（Docker 保留）"
        fi ;;
-    4) ready && ask_domain && { [ -f "$SITE" ] && echo "节点已存在，请选 6 修改" || save_node; } ;;
+    4) ready && ask_domain && { [ -f "$SITE" ] && echo "反代已存在，请选 6 修改" || save_node; } ;;
     5) list_nodes ;;
-    6) ready && list_nodes && ask_domain && { [ -f "$SITE" ] && save_node || echo "节点不存在"; } ;;
+    6) ready && list_nodes && ask_domain && { [ -f "$SITE" ] && save_node || echo "反代不存在"; } ;;
     7) if ready && list_nodes && ask_domain; then
-         if [ -f "$SITE" ]; then rm -f "$SITE"; apply && echo "已删除"; else echo "节点不存在"; fi
+         if [ -f "$SITE" ]; then rm -f "$SITE"; apply && echo "已删除"; else echo "反代不存在"; fi
        fi ;;
     0) exit 0 ;;
     *) echo "无效选项" ;;
