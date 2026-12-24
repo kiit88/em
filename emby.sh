@@ -1,35 +1,15 @@
 #!/usr/bin/env bash
-set -e
+DIR=/root/emby-proxy
 [ "$(id -u)" -eq 0 ] || { echo "请用 root 运行"; exit 1; }
 
-read -rp "你的域名: " DOMAIN
-read -rp "商家地址: " UPSTREAM
-
-DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*##; s/[[:space:]]//g')
-UPSTREAM=$(echo "$UPSTREAM" | sed 's/[[:space:]]//g')
-[[ "$UPSTREAM" == http://* || "$UPSTREAM" == https://* ]] || UPSTREAM="https://$UPSTREAM"
-UPSTREAM=$(echo "$UPSTREAM" | sed -E 's#^(https?://[^/]+).*#\1#')
-
-[[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "你的域名格式不对"; exit 1; }
-[[ "$UPSTREAM" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "商家地址格式不对"; exit 1; }
-
-command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
-docker compose version >/dev/null || { echo "缺少 docker compose 插件"; exit 1; }
-
-if [ -z "$(docker ps -aq -f name='^emby-proxy$')" ] && ss -ltnp | grep -E ':(80|443)\s'; then
-  echo "80/443 端口已被占用，先停掉上面的程序"; exit 1
-fi
-
-mkdir -p /root/emby-proxy/sites && cd /root/emby-proxy
-
-# 保留旧版脚本写入的配置
-if [ -f Caddyfile ] && ! grep -q '^import ' Caddyfile; then
-  OLD=$(awk 'NF{print $1; exit}' Caddyfile)
-  cp Caddyfile "sites/$OLD.caddy"
-fi
-echo 'import /etc/caddy/sites/*.caddy' > Caddyfile
-
-cat > docker-compose.yml << 'EOF'
+init_files() {
+  mkdir -p "$DIR/sites" && cd "$DIR" || return 1
+  # 保留旧版脚本写入的配置
+  if [ -f Caddyfile ] && ! grep -q '^import ' Caddyfile; then
+    cp Caddyfile "sites/$(awk 'NF{print $1; exit}' Caddyfile).caddy"
+  fi
+  echo 'import /etc/caddy/sites/*.caddy' > Caddyfile
+  cat > docker-compose.yml << 'EOF'
 services:
   emby-proxy:
     image: caddy:alpine
@@ -48,30 +28,108 @@ volumes:
   caddy_data:
   caddy_config:
 EOF
+}
 
-SITE="sites/$DOMAIN.caddy"
-rm -f "$SITE.bak"
-[ -f "$SITE" ] && cp "$SITE" "$SITE.bak"
+install() {
+  command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+  docker compose version >/dev/null || { echo "缺少 docker compose 插件"; return 1; }
+  if [ -z "$(docker ps -aq -f name='^emby-proxy$')" ] && ss -ltnp | grep -E ':(80|443)\s'; then
+    echo "80/443 端口已被占用，先停掉上面的程序"; return 1
+  fi
+  init_files || return 1
+  if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+    ufw allow 80/tcp; ufw allow 443/tcp
+  fi
+  docker compose up -d && echo "安装完成"
+}
 
-cat > "$SITE" << EOF
+ready() {
+  [ -f "$DIR/docker-compose.yml" ] && init_files && return 0
+  echo "请先选 1 安装"; return 1
+}
+
+apply() {
+  docker compose run --rm --no-deps emby-proxy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || return 1
+  docker compose up -d || return 1
+  for _ in 1 2 3 4 5; do
+    sleep 2
+    docker exec emby-proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+list_nodes() {
+  local n=0 f
+  for f in "$DIR"/sites/*.caddy; do
+    [ -f "$f" ] || continue
+    n=$((n+1))
+    echo "$n. $(basename "$f" .caddy) -> $(awk '$1=="reverse_proxy"{print $2}' "$f")"
+  done
+  [ "$n" -gt 0 ] || echo "暂无节点"
+}
+
+ask_domain() {
+  read -rp "你的域名: " DOMAIN
+  DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*##; s/[[:space:]]//g')
+  [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "域名格式不对"; return 1; }
+  SITE="$DIR/sites/$DOMAIN.caddy"
+}
+
+save_node() {
+  read -rp "商家地址: " UP
+  UP=$(echo "$UP" | sed 's/[[:space:]]//g')
+  [[ "$UP" == http://* || "$UP" == https://* ]] || UP="https://$UP"
+  UP=$(echo "$UP" | sed -E 's#^(https?://[^/]+).*#\1#')
+  [[ "$UP" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "商家地址格式不对"; return 1; }
+  local old=""
+  [ -f "$SITE" ] && old=$(cat "$SITE")
+  cat > "$SITE" << EOF
 $DOMAIN {
-    reverse_proxy $UPSTREAM {
+    reverse_proxy $UP {
         header_up Host {upstream_hostport}
         flush_interval -1
     }
 }
 EOF
+  if apply; then
+    echo "完成：https://$DOMAIN -> $UP"
+  else
+    if [ -n "$old" ]; then echo "$old" > "$SITE"; else rm -f "$SITE"; fi
+    apply
+    echo "失败，已撤销本次修改"
+  fi
+}
 
-if ! docker compose run --rm --no-deps emby-proxy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
-  if [ -f "$SITE.bak" ]; then mv "$SITE.bak" "$SITE"; else rm "$SITE"; fi
-  echo "配置有误，已撤销本次修改"; exit 1
-fi
+while true; do
+  cat << 'EOF'
 
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  ufw allow 80/tcp; ufw allow 443/tcp
-fi
-
-docker compose up -d --force-recreate
-sleep 15
-docker compose logs --tail 30
-echo "完成：https://$DOMAIN -> $UPSTREAM"
+========== Emby 反代面板 ==========
+ 1. 安装反代服务
+ 2. 更新 Caddy 核心
+ 3. 彻底卸载面板及服务
+-----------------------------------
+ 4. 新建节点
+ 5. 查看节点
+ 6. 修改节点
+ 7. 删除节点
+-----------------------------------
+ 0. 退出
+EOF
+  read -rp "请选择: " c || exit 0
+  case "$c" in
+    1) install ;;
+    2) ready && docker compose pull && docker compose up -d && echo "更新完成" ;;
+    3) read -rp "将删除所有节点和证书，输入 yes 确认: " y
+       if [ "$y" = yes ] && ready; then
+         docker compose down -v && cd /root && rm -rf "$DIR" && echo "已卸载（Docker 保留）"
+       fi ;;
+    4) ready && ask_domain && { [ -f "$SITE" ] && echo "节点已存在，请选 6 修改" || save_node; } ;;
+    5) list_nodes ;;
+    6) ready && list_nodes && ask_domain && { [ -f "$SITE" ] && save_node || echo "节点不存在"; } ;;
+    7) if ready && list_nodes && ask_domain; then
+         if [ -f "$SITE" ]; then rm -f "$SITE"; apply && echo "已删除"; else echo "节点不存在"; fi
+       fi ;;
+    0) exit 0 ;;
+    *) echo "无效选项" ;;
+  esac
+done
