@@ -69,6 +69,17 @@ list_nodes() {
   [ "$n" -gt 0 ] || echo "暂无反代"
 }
 
+pick_node() {
+  local files=("$DIR"/sites/*.caddy) i
+  list_nodes
+  [ -f "${files[0]}" ] || return 1
+  read -rp "输入序号（回车返回）: " i
+  [ -z "$i" ] && return 1
+  [[ "$i" =~ ^[1-9][0-9]*$ ]] && [ "$i" -le "${#files[@]}" ] || { echo "序号无效"; return 1; }
+  SITE=${files[$((i-1))]}
+  DOMAIN=$(basename "$SITE" .caddy)
+}
+
 ask_domain() {
   read -rp "你的域名: " DOMAIN
   DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*##; s/[[:space:]]//g')
@@ -127,9 +138,9 @@ EOF
        fi ;;
     4) ready && ask_domain && { [ -f "$SITE" ] && echo "反代已存在，请选 6 修改" || save_node; } ;;
     5) list_nodes ;;
-    6) ready && list_nodes && ask_domain && { [ -f "$SITE" ] && save_node || echo "反代不存在"; } ;;
-    7) if ready && list_nodes && ask_domain; then
-         if [ -f "$SITE" ]; then rm -f "$SITE"; apply && echo "已删除"; else echo "反代不存在"; fi
+    6) ready && pick_node && save_node ;;
+    7) if ready && pick_node; then
+         rm -f "$SITE"; apply && echo "已删除 $DOMAIN"
        fi ;;
     0) exit 0 ;;
     *) echo "无效选项" ;;
