@@ -112,6 +112,20 @@ EOF
   fi
 }
 
+remove_docker() {
+  local c v pkgs
+  if ! c=$(docker ps -a --format '{{.Names}}') || ! v=$(docker volume ls -q); then
+    echo "无法检查 Docker，已保留"; return
+  fi
+  if [ -n "$c$v" ]; then
+    echo "检测到其他容器或数据卷，Docker 已保留："; echo "$c"; echo "$v"; return
+  fi
+  command -v apt-get >/dev/null || { echo "非 Debian/Ubuntu 系统，Docker 已保留"; return; }
+  pkgs=$(dpkg-query -W -f='${Package}\n' docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin docker-ce-rootless-extras docker.io docker-compose-v2 containerd 2>/dev/null)
+  [ -n "$pkgs" ] || { echo "未识别 Docker 安装方式，已保留"; return; }
+  apt-get purge -y $pkgs && rm -rf /var/lib/docker /var/lib/containerd && echo "Docker 已卸载"
+}
+
 while true; do
   cat << 'EOF'
 
@@ -131,10 +145,10 @@ EOF
   case "$c" in
     1) install ;;
     2) ready && docker compose pull && docker compose up -d && echo "更新完成" ;;
-    3) read -rp "将删除所有反代和证书，回车确认，输入 n 取消: " y
+    3) read -rp "将删除所有反代、证书和 Docker，回车确认，输入 n 取消: " y
        if [[ ! "$y" =~ ^[nN] ]] && ready; then
          docker compose down -v --rmi all && cd /root && rm -rf "$DIR" &&
-           rm -f "$SELF" /root/emby-install.sh && echo "已卸载" && exit 0
+           rm -f "$SELF" /root/emby-install.sh && { echo "反代已卸载"; remove_docker; exit 0; }
        fi ;;
     4) ready && ask_domain && { [ -f "$SITE" ] && echo "反代已存在，请选 6 修改" || save_node; } ;;
     5) list_nodes ;;
