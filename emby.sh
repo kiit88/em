@@ -2,8 +2,8 @@
 set -e
 [ "$(id -u)" -eq 0 ] || { echo "请用 root 运行"; exit 1; }
 
-read -rp "你的域名（如 kfc.059888.xyz）: " DOMAIN
-read -rp "商家地址（如 rfc.uhdnow.com）: " UPSTREAM
+read -rp "你的域名: " DOMAIN
+read -rp "商家地址: " UPSTREAM
 
 DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*##; s/[[:space:]]//g')
 UPSTREAM=$(echo "$UPSTREAM" | sed 's/[[:space:]]//g')
