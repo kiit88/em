@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 DIR=/root/emby-proxy
+SELF=$(readlink -f "$0")
 [ "$(id -u)" -eq 0 ] || { echo "请用 root 运行"; exit 1; }
 
 init_files() {
@@ -121,7 +122,8 @@ EOF
     2) ready && docker compose pull && docker compose up -d && echo "更新完成" ;;
     3) read -rp "将删除所有反代和证书，输入 yes 确认: " y
        if [ "$y" = yes ] && ready; then
-         docker compose down -v && cd /root && rm -rf "$DIR" && echo "已卸载（Docker 保留）"
+         docker compose down -v --rmi all && cd /root && rm -rf "$DIR" &&
+           rm -f "$SELF" /root/emby-install.sh && echo "已卸载（Docker 保留）" && exit 0
        fi ;;
     4) ready && ask_domain && { [ -f "$SITE" ] && echo "反代已存在，请选 6 修改" || save_node; } ;;
     5) list_nodes ;;
